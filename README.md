@@ -25,8 +25,6 @@ Trained on a free Google Colab T4 with Unsloth, published as a ~120 MB adapter, 
 - GGUF: https://huggingface.co/maxrajiv-buda/polar-orca-GGUF
 - Author: [Rajiv Buda](https://rajivbuda.com)
 
-This repo was renamed from `maxrajiv-buda/polar-orca`; old links redirect here.
-
 ## What was run
 
 | | |
@@ -76,7 +74,8 @@ messages = [{
 text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
 inputs = tokenizer(text, return_tensors="pt").to("cuda")
 out = model.generate(**inputs, max_new_tokens=200)
-print(tokenizer.decode(out[0], skip_special_tokens=True))
+new_tokens = out[0, inputs["input_ids"].shape[-1]:]
+print(tokenizer.decode(new_tokens, skip_special_tokens=True))
 ```
 
 ## What this is next to
