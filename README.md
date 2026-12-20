@@ -25,8 +25,6 @@ Trained on a free Google Colab T4 with Unsloth, published as a ~120 MB adapter, 
 - GGUF: https://huggingface.co/maxrajiv-buda/polar-orca-GGUF
 - Author: [Rajiv Buda](https://rajivbuda.com)
 
-This repo was renamed from `maxrajiv-buda/polar-orca`; old links redirect here.
-
 ## What was run
 
 | | |
@@ -57,27 +55,19 @@ The reloaded model answered on-domain: know the local market, offer coaching a c
 
 That shows the adapter did not only recite the training set. It does **not** show that Polar Orca beats the base model. There is no scored test set and no win-rate. A one-minute LoRA can pick up a voice, and it can also overfit.
 
-## Reproduce
+## Run one reply
 
-```python
-from unsloth import FastLanguageModel
+In a CUDA environment with Unsloth installed, run the default held-out example or supply a prompt:
 
-model, tokenizer = FastLanguageModel.from_pretrained(
-    model_name="maxrajiv-buda/polar-orca",
-    max_seq_length=2048,
-    load_in_4bit=True,
-)
-FastLanguageModel.for_inference(model)
-
-messages = [{
-    "role": "user",
-    "content": "Give strategic advice for a small fitness studio facing competition from a big gym chain.",
-}]
-text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-inputs = tokenizer(text, return_tensors="pt").to("cuda")
-out = model.generate(**inputs, max_new_tokens=200)
-print(tokenizer.decode(out[0], skip_special_tokens=True))
+```sh
+python polar_orca.py
+python polar_orca.py --prompt "How can a small studio retain members?" --max-new-tokens 150
+python polar_orca.py --prompt-file prompt.txt
 ```
+
+The CLI prints only the answer, not the formatted conversation. It uses greedy generation and rejects a request whose prompt plus output budget exceeds the 2048-token context. To use an already downloaded adapter, pass `--local-model DIRECTORY`; the base model can still require download if it is not cached. Running the script does not train or publish anything.
+
+Run the dependency-free interface checks with `python -m unittest discover -s tests -v`. Those use a fake model and are not model-quality or GPU benchmarks.
 
 ## What this is next to
 
