@@ -23,6 +23,16 @@ def main(argv=None):
                         help="Require a minimum sample size per group")
     parser.add_argument("--max-group-regressions", type=int,
                         help="Limit regressions in each group even when aggregate budget passes")
+    parser.add_argument("--require-critical-pass", action="store_true",
+                        help="Block if any explicitly critical case fails")
+    parser.add_argument("--only-group", action="append", default=[],
+                        help="Evaluate only selected named groups; repeatable")
+    parser.add_argument("--case-report", choices=("changed", "failures", "all"),
+                        help="Include selected case evidence without answer text")
+    parser.add_argument("--max-case-rows", type=int, default=25,
+                        help="Limit detailed case rows (1 to 1000)")
+    parser.add_argument("--fail-on-stable-fail", action="store_true",
+                        help="Block if cases still fail in both baseline and candidate")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.max_regressions < 0 or not 0 <= args.min_pass_percent <= 100:
@@ -39,13 +49,17 @@ def main(argv=None):
                   or args.min_group_cases is not None or args.max_group_regressions is not None)
     if group_gate and not args.groups and not args.demo:
         parser.error("group release gates require --groups or --demo")
+    if not 1 <= args.max_case_rows <= 1000:
+        parser.error("--max-case-rows must be between 1 and 1000")
+    if args.only_group and not args.groups and not args.demo:
+        parser.error("--only-group requires --groups or --demo")
     if args.demo and (args.files or args.groups):
         parser.error("--demo does not accept external inputs")
     if not args.demo and len(args.files) != 3:
         parser.error("use --demo or supply manifest, baseline and candidate JSONL files")
     try:
         if args.demo:
-            case = {"sample": {"required": ["customer feedback"]}}
+            case = {"sample": {"required": ["customer feedback"], "critical": True}}
             baseline = {"sample": {"answer": "Ask for feedback."}}
             candidate = {"sample": {"answer": "Collect customer feedback."}}
             groups = {"sample": "product"}
@@ -59,6 +73,16 @@ def main(argv=None):
                 raise ValueError(f"{len(unmapped)} cases have no group mapping: {examples}")
         scores = evaluate(case, baseline, candidate)
         summary = summarize(scores, groups)
+        if args.only_group:
+            selected = set(args.only_group)
+            unknown = selected - set(summary["groups"])
+            if unknown:
+                raise ValueError("unknown group selection: " + ", ".join(map(repr, sorted(unknown))))
+            filtered = [row for row in scores["cases"] if groups.get(row["id"], "ungrouped") in selected]
+            scores = {"cases": filtered,
+                      "candidate_passed": sum(row["candidate"]["pass"] for row in filtered)}
+            groups = {row["id"]: groups[row["id"]] for row in filtered if row["id"] in groups}
+            summary = summarize(scores, groups)
     except (OSError, ValueError, RecursionError) as error:
         parser.error(str(error))
     passed = 100 * scores["candidate_passed"] / summary["total"]
@@ -67,6 +91,15 @@ def main(argv=None):
         blockers.append("regression budget exceeded")
     if passed < args.min_pass_percent:
         blockers.append("candidate pass percentage below minimum")
+    critical = [row for row in scores["cases"] if row.get("critical")]
+    critical_failures = [row["id"] for row in critical if not row["candidate"]["pass"]]
+    if args.require_critical_pass:
+        if not critical:
+            blockers.append("no cases declared critical in the selected scope")
+        elif critical_failures:
+            blockers.append(f"{len(critical_failures)} critical cases failed")
+    if args.fail_on_stable_fail and summary["transitions"]["stable_fail"]:
+        blockers.append("one or more cases still fail in both runs")
     group_pass_percent = {}
     group_evidence = {}
     for group, counts in summary["groups"].items():
@@ -84,11 +117,34 @@ def main(argv=None):
             blockers.append(f"group {group!r}: regression budget exceeded")
     report = {"passed": not blockers, "blockers": blockers, "summary": summary,
               "group_pass_percent": group_pass_percent, "group_evidence": group_evidence,
-              "applied_policy": {"require_group_mapping": args.require_group_mapping,
+              "critical_evidence": {"cases": len(critical), "failed": len(critical_failures)},
+              "selected_groups": sorted(set(args.only_group)),
+              "applied_policy": {"require_critical_pass": args.require_critical_pass,
+                                 "fail_on_stable_fail": args.fail_on_stable_fail,
+                                 "require_group_mapping": args.require_group_mapping,
                                  "min_group_cases": args.min_group_cases, "max_group_regressions": args.max_group_regressions,
                                  "min_group_pass_percent": args.min_group_pass_percent,
                                  "min_pass_percent": args.min_pass_percent, "max_regressions": args.max_regressions},
               "candidate_pass_percent": round(passed, 4), "method": "local phrase checks, not a model-quality benchmark"}
+    if args.case_report:
+        rows = []
+        for row in scores["cases"]:
+            before = row["baseline"]["pass"]
+            after = row["candidate"]["pass"]
+            if args.case_report == "changed" and before == after:
+                continue
+            if args.case_report == "failures" and after:
+                continue
+            outcome = {(True, True): "stable_pass", (False, True): "improvement",
+                       (True, False): "regression", (False, False): "stable_fail"}[before, after]
+            rows.append({"id": row["id"], "group": groups.get(row["id"], "ungrouped"),
+                         "outcome": outcome, "critical": bool(row.get("critical")),
+                         "candidate": {"blank": row["candidate"]["blank"],
+                                       "missing_count": len(row["candidate"]["missing"]),
+                                       "forbidden_count": len(row["candidate"]["forbidden"])}})
+        report["case_report"] = {"mode": args.case_report, "matched": len(rows),
+                                 "omitted": max(0, len(rows) - args.max_case_rows),
+                                 "rows": rows[:args.max_case_rows]}
     if args.json:
         print(json.dumps(report, sort_keys=True))
     else:
@@ -98,6 +154,14 @@ def main(argv=None):
             for group, evidence in group_evidence.items():
                 print(f"{group}: {evidence['baseline_pass_percent']:.1f}% → "
                       f"{evidence['candidate_pass_percent']:.1f}% passed ({evidence['cases']} cases)")
+        if args.only_group:
+            print("Selected groups:", ", ".join(report["selected_groups"]))
+        if args.case_report:
+            details = report["case_report"]
+            for row in details["rows"]:
+                print(f"{row['id']!r} [{row['group']!r}]: {row['outcome']}")
+            if details["omitted"]:
+                print(f"{details['omitted']} additional matching rows omitted")
         for msg in blockers:
             print("-", msg)
         print(report["method"])
