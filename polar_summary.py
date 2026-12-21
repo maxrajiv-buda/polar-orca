@@ -4,14 +4,10 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from polar_eval import unique_object
+from polar_eval import invalid_constant, unique_object
 
 MAX_GROUP_BYTES = 65_536
 MAX_REPORT_BYTES = 16 * 1024 * 1024
-
-
-def _invalid_constant(value):
-    raise ValueError(f"non-JSON numeric constant: {value}")
 
 
 def read_json_bounded(path, limit):
@@ -21,7 +17,7 @@ def read_json_bounded(path, limit):
         raise ValueError(f"{path.name}: JSON input exceeds {limit} bytes")
     try:
         return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
-                          parse_constant=_invalid_constant)
+                          parse_constant=invalid_constant)
     except (ValueError, RecursionError) as error:
         raise ValueError(f"{path.name}: invalid JSON ({error})") from None
 
@@ -40,6 +36,11 @@ def summarize(report, groups):
     entries = report.get("cases") if isinstance(report, dict) else None
     if not isinstance(entries, list) or not entries:
         raise ValueError("expected a nonempty polar_eval case report")
+    if "ungrouped" in groups.values() and any(
+        isinstance(case, dict) and isinstance(case.get("id"), str) and case["id"] not in groups
+        for case in entries
+    ):
+        raise ValueError("an explicit group named ungrouped would hide cases with no group mapping")
     seen = set()
     totals = Counter()
     matrix = defaultdict(Counter)
@@ -49,6 +50,8 @@ def summarize(report, groups):
         if not isinstance(case, dict) or not isinstance(case.get("id"), str):
             raise ValueError("each case needs a string id")
         ident = case["id"]
+        if not ident.strip() or ident.strip() != ident or not ident.isprintable() or len(ident) > 128:
+            raise ValueError("report contains an invalid case ID")
         if ident in seen:
             raise ValueError("report contains duplicate case IDs")
         seen.add(ident)
@@ -72,6 +75,15 @@ def summarize(report, groups):
                     failures[flag] += 1
     if set(groups) - seen:
         raise ValueError("group mapping references unknown case IDs")
+    # A saved report can omit envelope counts; if it supplies them, they must match the evidence.
+    audited_counts = {
+        "baseline_passed": totals["stable_pass"] + totals["regression"],
+        "candidate_passed": totals["stable_pass"] + totals["improvement"],
+        "regressions": totals["regression"],
+    }
+    for name, count in audited_counts.items():
+        if name in report and (type(report[name]) is not int or report[name] != count):
+            raise ValueError(f"report {name} contradicts case evidence")
     delta = totals["improvement"] - totals["regression"]
     keys = ("stable_pass", "regression", "improvement", "stable_fail")
     counts = lambda tally: {k: tally[k] for k in keys}

@@ -3,11 +3,12 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 
 def normalized(value):
-    return " ".join(re.findall(r"\w+", value.casefold()))
+    return " ".join(re.findall(r"\w+", unicodedata.normalize("NFC", value.casefold())))
 
 
 MAX_ROW_BYTES = 65_536
@@ -23,6 +24,10 @@ def unique_object(pairs):
     return obj
 
 
+def invalid_constant(value):
+    raise ValueError(f"non-JSON numeric constant: {value}")
+
+
 def read_rows(path):
     rows = {}
     with path.open("rb") as stream:
@@ -32,7 +37,8 @@ def read_rows(path):
             if not line.strip():
                 continue
             try:
-                row = json.loads(line.decode("utf-8"), object_pairs_hook=unique_object)
+                row = json.loads(line.decode("utf-8"), object_pairs_hook=unique_object,
+                                 parse_constant=invalid_constant)
             except (ValueError, RecursionError):
                 raise ValueError(f"{path.name}:{number}: malformed JSON") from None
             if (not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip() or not row["id"].isprintable()
@@ -47,8 +53,15 @@ def read_rows(path):
 
 
 def evaluate(cases, baseline, candidate):
-    if set(cases) != set(baseline) or set(cases) != set(candidate):
-        raise ValueError("case IDs must match exactly in all three files")
+    expected = set(cases)
+    mismatches = []
+    for lane, rows in (("baseline", baseline), ("candidate", candidate)):
+        for label, ids in (("missing", expected - set(rows)), ("unexpected", set(rows) - expected)):
+            if ids:
+                sample = ", ".join(repr(ident) for ident in sorted(ids)[:3])
+                mismatches.append(f"{lane} {label} {len(ids)} ({sample})")
+    if mismatches:
+        raise ValueError("case IDs must match exactly in all three files: " + "; ".join(mismatches))
     entries = []
     for ident, case in sorted(cases.items()):
         required, forbidden = case.get("required", []), case.get("forbidden", [])

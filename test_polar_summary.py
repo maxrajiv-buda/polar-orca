@@ -20,3 +20,22 @@ class PolarSummary(unittest.TestCase):
             summarize(data,{"unknown":"skills"})
         with self.assertRaises(ValueError):
             summarize({"cases":data["cases"]*2},{})
+
+    def test_explicit_group_cannot_hide_unmapped_rows(self):
+        data = {"cases":[case("a",True,True),case("b",True,False)]}
+        with self.assertRaisesRegex(ValueError, "would hide cases"):
+            summarize(data,{"a":"ungrouped"})
+        self.assertEqual(summarize(data,{"a":"ungrouped","b":"ungrouped"})["groups"]["ungrouped"]["regression"],1)
+
+    def test_report_envelope_counts_must_agree_with_evidence(self):
+        data = {"cases":[case("one",True,False)],"candidate_passed":0,"baseline_passed":1,"regressions":1}
+        self.assertEqual(summarize(data,{})["transitions"]["regression"],1)
+        with self.assertRaisesRegex(ValueError,"candidate_passed contradicts"):
+            summarize({**data,"candidate_passed":1},{})
+        with self.assertRaisesRegex(ValueError,"regressions contradicts"):
+            summarize({**data,"regressions":True},{})
+
+    def test_imported_case_ids_cannot_be_blank_unsafe_or_padded(self):
+        for bad in ("", " a", "a\u0000", "x"*129):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError,"invalid case ID"):
+                summarize({"cases":[case(bad,True,False)]},{})
