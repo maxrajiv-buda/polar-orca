@@ -96,8 +96,8 @@ def main(argv=None):
         print(f"{'PASSED' if report['passed'] else 'BLOCKED'}: {passed:.1f}% candidate cases passed")
         if group_gate:
             for group, evidence in group_evidence.items():
-                print(f"{group}: {evidence[\x27baseline_pass_percent\x27]:.1f}% → "
-                      f"{evidence[\x27candidate_pass_percent\x27]:.1f}% passed ({evidence[\x27cases\x27]} cases)")
+                print(f"{group}: {evidence['baseline_pass_percent']:.1f}% → "
+                      f"{evidence['candidate_pass_percent']:.1f}% passed ({evidence['cases']} cases)")
         for msg in blockers:
             print("-", msg)
         print(report["method"])
