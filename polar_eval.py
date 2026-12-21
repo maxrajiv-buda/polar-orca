@@ -10,17 +10,33 @@ def normalized(value):
     return " ".join(re.findall(r"\w+", value.casefold()))
 
 
+MAX_ROW_BYTES = 65_536
+MAX_ROWS = 10_000
+
+
+def unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate object key")
+        obj[key] = value
+    return obj
+
+
 def read_rows(path):
     rows = {}
-    with path.open(encoding="utf-8") as stream:
-        for number, line in enumerate(stream, 1):
+    with path.open("rb") as stream:
+        for number, line in enumerate(iter(lambda: stream.readline(MAX_ROW_BYTES + 1), b""), 1):
+            if number > MAX_ROWS or len(line) > MAX_ROW_BYTES:
+                raise ValueError(f"{path.name}:{number}: input limit exceeded")
             if not line.strip():
                 continue
             try:
-                row = json.loads(line)
-            except ValueError:
+                row = json.loads(line.decode("utf-8"), object_pairs_hook=unique_object)
+            except (ValueError, RecursionError):
                 raise ValueError(f"{path.name}:{number}: malformed JSON") from None
-            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip():
+            if (not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip() or not row["id"].isprintable()
+                    or row["id"].strip() != row["id"] or len(row["id"]) > 128):
                 raise ValueError(f"{path.name}:{number}: missing string id")
             if row["id"] in rows:
                 raise ValueError(f"{path.name}:{number}: duplicate id")
@@ -39,6 +55,11 @@ def evaluate(cases, baseline, candidate):
         for criteria in (required, forbidden):
             if not isinstance(criteria, list) or any(not isinstance(x, str) or not normalized(x) for x in criteria):
                 raise ValueError(f"{ident}: criteria must be lists of nonempty phrases")
+        must, must_not = {normalized(x) for x in required}, {normalized(x) for x in forbidden}
+        if len(must) != len(required) or len(must_not) != len(forbidden):
+            raise ValueError(f"{ident}: duplicate normalized criteria")
+        if must & must_not:
+            raise ValueError(f"{ident}: required and forbidden criteria conflict")
         if not required and not forbidden:
             raise ValueError(f"{ident}: at least one criterion is required")
 
