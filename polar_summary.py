@@ -50,6 +50,8 @@ def summarize(report, groups):
         if not isinstance(case, dict) or not isinstance(case.get("id"), str):
             raise ValueError("each case needs a string id")
         ident = case["id"]
+        if not ident.strip() or ident.strip() != ident or not ident.isprintable() or len(ident) > 128:
+            raise ValueError("report contains an invalid case ID")
         if ident in seen:
             raise ValueError("report contains duplicate case IDs")
         seen.add(ident)
@@ -73,6 +75,15 @@ def summarize(report, groups):
                     failures[flag] += 1
     if set(groups) - seen:
         raise ValueError("group mapping references unknown case IDs")
+    # A saved report can omit envelope counts; if it supplies them, they must match the evidence.
+    audited_counts = {
+        "baseline_passed": totals["stable_pass"] + totals["regression"],
+        "candidate_passed": totals["stable_pass"] + totals["improvement"],
+        "regressions": totals["regression"],
+    }
+    for name, count in audited_counts.items():
+        if name in report and (type(report[name]) is not int or report[name] != count):
+            raise ValueError(f"report {name} contradicts case evidence")
     delta = totals["improvement"] - totals["regression"]
     keys = ("stable_pass", "regression", "improvement", "stable_fail")
     counts = lambda tally: {k: tally[k] for k in keys}
