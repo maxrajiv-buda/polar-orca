@@ -25,3 +25,15 @@ class InputTest(unittest.TestCase):
         for case in [{"required":["ok","OK!"]},{"required":["ok"],"forbidden":["OK!"]}]:
             with self.assertRaises(ValueError):
                 target.evaluate({"a":case},answers,answers)
+
+    def test_non_json_numeric_constants_are_rejected_even_in_metadata(self):
+        for token in (b"NaN", b"Infinity", b"-Infinity"):
+            with self.assertRaisesRegex(ValueError, "malformed JSON"):
+                with_file(b'{"id":"a","note":' + token + b'}', target.read_rows)
+
+    def test_canonically_equivalent_unicode_matches_without_removing_accents(self):
+        cases = {"a":{"required":["café"]}}
+        rows = {"a":{"answer":"CAFE\u0301"}}
+        self.assertEqual(target.evaluate(cases, rows, rows)["candidate_passed"],1)
+        plain = {"a":{"answer":"cafe"}}
+        self.assertEqual(target.evaluate(cases, rows, plain)["candidate_passed"],0)
