@@ -1,5 +1,9 @@
 # Polar Orca
 
+[<img src="brand/mark.svg" alt="Polar Orca" width="64" height="64">](brand/demo.html)
+
+**Measure what changed.** [Offline demo and usage](brand/demo.html) · `python polar_workflow.py --demo`
+
 <p align="center"><img src="polar-orca-logo.png" alt="Polar Orca logo" width="360"/></p>
 
 **Formerly IRA Dolphine** · **Built by Rajiv Buda** · Base model: **Qwen2.5-3B** (`unsloth/Qwen2.5-3B-Instruct-bnb-4bit`)

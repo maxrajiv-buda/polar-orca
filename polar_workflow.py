@@ -55,6 +55,7 @@ def main(argv=None):
     if args.json:
         print(json.dumps(report, sort_keys=True))
     else:
+        print("POLAR ORCA / EVALUATION WORKBENCH")
         print(f"{'PASSED' if report['passed'] else 'BLOCKED'}: {passed:.1f}% candidate cases passed")
         for msg in blockers:
             print("-", msg)
