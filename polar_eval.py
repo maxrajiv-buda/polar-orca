@@ -53,8 +53,15 @@ def read_rows(path):
 
 
 def evaluate(cases, baseline, candidate):
-    if set(cases) != set(baseline) or set(cases) != set(candidate):
-        raise ValueError("case IDs must match exactly in all three files")
+    expected = set(cases)
+    mismatches = []
+    for lane, rows in (("baseline", baseline), ("candidate", candidate)):
+        for label, ids in (("missing", expected - set(rows)), ("unexpected", set(rows) - expected)):
+            if ids:
+                sample = ", ".join(repr(ident) for ident in sorted(ids)[:3])
+                mismatches.append(f"{lane} {label} {len(ids)} ({sample})")
+    if mismatches:
+        raise ValueError("case IDs must match exactly in all three files: " + "; ".join(mismatches))
     entries = []
     for ident, case in sorted(cases.items()):
         required, forbidden = case.get("required", []), case.get("forbidden", [])
