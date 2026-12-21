@@ -20,3 +20,9 @@ class PolarSummary(unittest.TestCase):
             summarize(data,{"unknown":"skills"})
         with self.assertRaises(ValueError):
             summarize({"cases":data["cases"]*2},{})
+
+    def test_explicit_group_cannot_hide_unmapped_rows(self):
+        data = {"cases":[case("a",True,True),case("b",True,False)]}
+        with self.assertRaisesRegex(ValueError, "would hide cases"):
+            summarize(data,{"a":"ungrouped"})
+        self.assertEqual(summarize(data,{"a":"ungrouped","b":"ungrouped"})["groups"]["ungrouped"]["regression"],1)
