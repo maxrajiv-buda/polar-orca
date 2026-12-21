@@ -37,3 +37,8 @@ class InputTest(unittest.TestCase):
         self.assertEqual(target.evaluate(cases, rows, rows)["candidate_passed"],1)
         plain = {"a":{"answer":"cafe"}}
         self.assertEqual(target.evaluate(cases, rows, plain)["candidate_passed"],0)
+
+    def test_mismatched_lanes_explain_missing_and_unexpected_ids_separately(self):
+        cases = {"a":{"required":["feedback"]},"b":{"required":["feedback"]}}
+        with self.assertRaisesRegex(ValueError, r"baseline missing 1 \('a'\).*baseline unexpected 1 \('x'\).*candidate missing 1 \('b'\)"):
+            target.evaluate(cases, {"b":{},"x":{}}, {"a":{}})
