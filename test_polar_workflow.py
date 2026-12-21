@@ -105,3 +105,16 @@ class Workflow(unittest.TestCase):
             result = self.run_cli(*prefix,"--require-group-mapping")
             self.assertEqual(result.returncode,2)
             self.assertIn("1 cases have no group mapping: 'b'",result.stderr)
+
+    def test_case_evidence_and_critical_demo_are_safe_and_bounded(self):
+        result = self.run_cli("--demo", "--require-critical-pass", "--only-group", "product",
+                              "--case-report", "changed", "--max-case-rows", "1", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["critical_evidence"], {"cases":1,"failed":0})
+        self.assertEqual(report["selected_groups"], ["product"])
+        self.assertEqual(report["case_report"]["rows"][0]["outcome"], "improvement")
+        self.assertEqual(report["case_report"]["matched"], 1)
+        self.assertNotIn("Collect customer feedback", result.stdout)
+        self.assertEqual(self.run_cli("--demo","--only-group","unknown").returncode, 2)
+        self.assertEqual(self.run_cli("--demo","--max-case-rows","0").returncode, 2)

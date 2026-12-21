@@ -21,3 +21,7 @@ Use fictional or approved sample answers and score qualitative behavior separate
 To prevent a strong aggregate from hiding a weak segment, supply `--groups groups.json --min-group-pass-percent 60`. The floor applies to each group, including unmapped cases collected under `ungrouped`. The CLI exits 1 when any group misses the floor and reports rates in JSON as `group_pass_percent`. Without the floor flag, group rates are reported in JSON without blocking a release.
 
 For stricter offline release checks, add `--require-group-mapping` to reject missing labels, `--min-group-cases N` to require evidence per group, or `--max-group-regressions N` to stop a local regression from hiding within the overall budget. JSON reports sample counts, baseline and candidate pass rates, and regression counts per group, plus the policy used to reach the decision.
+
+Set a manifest row’s `"critical": true` and pass `--require-critical-pass` to gate on those cases. Use `--fail-on-stable-fail` when unresolved failures are not acceptable. `--only-group NAME` (repeatable) narrows the release decision explicitly after checking input coverage. `--case-report changed|failures|all` explains sample outcomes without echoing answers or criterion text; `--max-case-rows N` bounds details and reports omissions.
+
+When the change promises measurable improvement rather than parity, apply `--min-improvements N` to require at least that many baseline failures to pass in the candidate.
