@@ -76,3 +76,32 @@ class Workflow(unittest.TestCase):
             self.assertEqual(report["group_pass_percent"], {"review":0, "strong":100})
             self.assertIn("group 'review'", report["blockers"][0])
             self.assertEqual(self.run_cli(*prefix, "--min-group-pass-percent", "nan").returncode, 2)
+
+    def test_segment_evidence_gates_and_complete_mapping(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, baseline, candidate = [root / name for name in ("manifest", "baseline", "candidate")]
+            def write(path, rows):
+                path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            write(manifest, [{"id": key, "required": ["feedback"]} for key in ("a", "b")])
+            write(baseline, [{"id": key, "answer": "Give feedback"} for key in ("a", "b")])
+            write(candidate, [{"id": "a", "answer": "Give feedback"}, {"id": "b", "answer": "Nothing"}])
+            groups = root / "groups"
+            groups.write_text('{"a":"good","b":"review"}', encoding="utf-8")
+            prefix = (*map(str,(manifest,baseline,candidate)), "--groups",str(groups),"--max-regressions","1","--json")
+            ok = self.run_cli(*prefix)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            report = json.loads(ok.stdout)
+            self.assertEqual(report["group_evidence"]["review"], {"cases":1,"baseline_pass_percent":100,"candidate_pass_percent":0,"regressions":1})
+            for args, expected in [
+                (("--max-group-regressions","0"), "group 'review': regression budget exceeded"),
+                (("--min-group-cases","2"), "group 'review': only 1 cases, minimum is 2"),
+            ]:
+                result = self.run_cli(*prefix,*args)
+                self.assertEqual(result.returncode,1)
+                self.assertIn(expected,json.loads(result.stdout)["blockers"])
+            groups.write_text('{"a":"good"}', encoding="utf-8")
+            result = self.run_cli(*prefix,"--require-group-mapping")
+            self.assertEqual(result.returncode,2)
+            self.assertIn("1 cases have no group mapping: 'b'",result.stderr)
