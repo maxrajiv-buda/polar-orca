@@ -31,6 +31,8 @@ def main(argv=None):
                         help="Include selected case evidence without answer text")
     parser.add_argument("--max-case-rows", type=int, default=25,
                         help="Limit detailed case rows (1 to 1000)")
+    parser.add_argument("--min-improvements", type=int, default=0,
+                        help="Require this many failing baseline cases to pass in the candidate")
     parser.add_argument("--fail-on-stable-fail", action="store_true",
                         help="Block if cases still fail in both baseline and candidate")
     parser.add_argument("--json", action="store_true")
@@ -49,6 +51,8 @@ def main(argv=None):
                   or args.min_group_cases is not None or args.max_group_regressions is not None)
     if group_gate and not args.groups and not args.demo:
         parser.error("group release gates require --groups or --demo")
+    if args.min_improvements < 0:
+        parser.error("--min-improvements cannot be negative")
     if not 1 <= args.max_case_rows <= 1000:
         parser.error("--max-case-rows must be between 1 and 1000")
     if args.only_group and not args.groups and not args.demo:
@@ -98,6 +102,8 @@ def main(argv=None):
             blockers.append("no cases declared critical in the selected scope")
         elif critical_failures:
             blockers.append(f"{len(critical_failures)} critical cases failed")
+    if summary["transitions"]["improvement"] < args.min_improvements:
+        blockers.append(f"fewer than {args.min_improvements} baseline failures were improved")
     if args.fail_on_stable_fail and summary["transitions"]["stable_fail"]:
         blockers.append("one or more cases still fail in both runs")
     group_pass_percent = {}
@@ -121,6 +127,7 @@ def main(argv=None):
               "selected_groups": sorted(set(args.only_group)),
               "applied_policy": {"require_critical_pass": args.require_critical_pass,
                                  "fail_on_stable_fail": args.fail_on_stable_fail,
+                                 "min_improvements": args.min_improvements,
                                  "require_group_mapping": args.require_group_mapping,
                                  "min_group_cases": args.min_group_cases, "max_group_regressions": args.max_group_regressions,
                                  "min_group_pass_percent": args.min_group_pass_percent,
