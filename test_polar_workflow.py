@@ -53,3 +53,26 @@ class Workflow(unittest.TestCase):
                                       str(report), "--groups", str(groups)], text=True, capture_output=True)
             self.assertEqual(summary.returncode, 2)
             self.assertIn("duplicate object key", summary.stderr)
+
+    def test_group_floor_blocks_a_weak_segment_hidden_by_aggregate(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, baseline, candidate = [root / name for name in ("cases.jsonl", "baseline.jsonl", "candidate.jsonl")]
+            ids = ["strong-a", "strong-b", "strong-c", "weak"]
+            def put(path, rows):
+                path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            put(manifest, [{"id": id, "required": ["feedback"]} for id in ids])
+            put(baseline, [{"id": id, "answer": "Not addressed."} for id in ids])
+            put(candidate, [{"id": id, "answer": "Not addressed." if id == "weak" else "Give feedback."} for id in ids])
+            groups = root / "groups.json"
+            groups.write_text(json.dumps({id: "strong" if id != "weak" else "review" for id in ids}), encoding="utf-8")
+            prefix = (*map(str, (manifest, baseline, candidate)), "--groups", str(groups), "--min-pass-percent", "75", "--json")
+            self.assertEqual(self.run_cli(*prefix).returncode, 0)
+            result = self.run_cli(*prefix, "--min-group-pass-percent", "50")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["candidate_pass_percent"], 75)
+            self.assertEqual(report["group_pass_percent"], {"review":0, "strong":100})
+            self.assertIn("group 'review'", report["blockers"][0])
+            self.assertEqual(self.run_cli(*prefix, "--min-group-pass-percent", "nan").returncode, 2)
