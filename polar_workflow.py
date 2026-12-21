@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from polar_eval import evaluate, read_rows
-from polar_summary import summarize
+from polar_summary import read_groups, summarize
 
 
 def main(argv=None):
@@ -31,15 +31,7 @@ def main(argv=None):
             groups = {"sample": "product"}
         else:
             case, baseline, candidate = (read_rows(path) for path in args.files)
-            groups = {}
-            if args.groups:
-                with args.groups.open("rb") as stream:
-                    raw = stream.read(65_537)
-                if len(raw) > 65_536:
-                    raise ValueError("group file exceeds the size limit")
-                groups = json.loads(raw.decode("utf-8"))
-                if not isinstance(groups, dict) or any(not isinstance(v, str) or not v.strip() for v in groups.values()):
-                    raise ValueError("groups need nonblank string names")
+            groups = read_groups(args.groups) if args.groups else {}
         scores = evaluate(case, baseline, candidate)
         summary = summarize(scores, groups)
     except (OSError, ValueError, RecursionError) as error:

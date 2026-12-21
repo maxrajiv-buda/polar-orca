@@ -4,6 +4,37 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from polar_eval import unique_object
+
+MAX_GROUP_BYTES = 65_536
+MAX_REPORT_BYTES = 16 * 1024 * 1024
+
+
+def _invalid_constant(value):
+    raise ValueError(f"non-JSON numeric constant: {value}")
+
+
+def read_json_bounded(path, limit):
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"{path.name}: JSON input exceeds {limit} bytes")
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
+                          parse_constant=_invalid_constant)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"{path.name}: invalid JSON ({error})") from None
+
+
+def read_groups(path):
+    groups = read_json_bounded(path, MAX_GROUP_BYTES)
+    if not isinstance(groups, dict) or any(
+        not isinstance(value, str) or not value.strip() or not value.isprintable()
+        for value in groups.values()
+    ):
+        raise ValueError(f"{path.name}: groups must map case IDs to nonblank printable names")
+    return groups
+
 
 def summarize(report, groups):
     entries = report.get("cases") if isinstance(report, dict) else None
@@ -60,10 +91,8 @@ def main(argv=None):
     if args.max_regressions is not None and args.max_regressions < 0:
         parser.error("--max-regressions must not be negative")
     try:
-        report = json.loads(args.report.read_text(encoding="utf-8"))
-        groups = json.loads(args.groups.read_text(encoding="utf-8")) if args.groups is not None else {}
-        if not isinstance(groups, dict) or any(not isinstance(v, str) or not v.strip() for v in groups.values()):
-            raise ValueError("groups must map case IDs to nonblank group names")
+        report = read_json_bounded(args.report, MAX_REPORT_BYTES)
+        groups = read_groups(args.groups) if args.groups is not None else {}
         summary = summarize(report, groups)
     except (ValueError, OSError) as error:
         parser.error(str(error))
