@@ -17,3 +17,5 @@ The demo uses built-in synthetic answers and reports one improvement. For file-b
 Use fictional or approved sample answers and score qualitative behavior separately. The workbench release does not distribute or change model weights.
 
 [View the local brand demo](brand/demo.html).
+
+To prevent a strong aggregate from hiding a weak segment, supply `--groups groups.json --min-group-pass-percent 60`. The floor applies to each group, including unmapped cases collected under `ungrouped`. The CLI exits 1 when any group misses the floor and reports rates in JSON as `group_pass_percent`. Without the floor flag, group rates are reported in JSON without blocking a release.
