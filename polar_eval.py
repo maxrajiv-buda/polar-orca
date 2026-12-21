@@ -64,6 +64,8 @@ def evaluate(cases, baseline, candidate):
         raise ValueError("case IDs must match exactly in all three files: " + "; ".join(mismatches))
     entries = []
     for ident, case in sorted(cases.items()):
+        if "critical" in case and not isinstance(case["critical"], bool):
+            raise ValueError(f"{ident}: critical must be a boolean")
         required, forbidden = case.get("required", []), case.get("forbidden", [])
         for criteria in (required, forbidden):
             if not isinstance(criteria, list) or any(not isinstance(x, str) or not normalized(x) for x in criteria):
@@ -87,7 +89,10 @@ def evaluate(cases, baseline, candidate):
             return {"pass": bool(normalized(answer)) and not missing and not found,
                     "missing": missing, "forbidden": found, "blank": not bool(normalized(answer))}
 
-        entries.append({"id": ident, "baseline": score(baseline[ident]), "candidate": score(candidate[ident])})
+        entry = {"id": ident, "baseline": score(baseline[ident]), "candidate": score(candidate[ident])}
+        if case.get("critical", False):
+            entry["critical"] = True
+        entries.append(entry)
     regressions = sum(e["baseline"]["pass"] and not e["candidate"]["pass"] for e in entries)
     return {"cases": entries, "baseline_passed": sum(e["baseline"]["pass"] for e in entries),
             "candidate_passed": sum(e["candidate"]["pass"] for e in entries), "regressions": regressions}
