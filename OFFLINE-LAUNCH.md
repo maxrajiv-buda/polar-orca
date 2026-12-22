@@ -25,3 +25,24 @@ For stricter offline release checks, add `--require-group-mapping` to reject mis
 Set a manifest row’s `"critical": true` and pass `--require-critical-pass` to gate on those cases. Use `--fail-on-stable-fail` when unresolved failures are not acceptable. `--only-group NAME` (repeatable) narrows the release decision explicitly after checking input coverage. `--case-report changed|failures|all` explains sample outcomes without echoing answers or criterion text; `--max-case-rows N` bounds details and reports omissions.
 
 When the change promises measurable improvement rather than parity, apply `--min-improvements N` to require at least that many baseline failures to pass in the candidate.
+
+## Interpret matched comparisons
+
+The JSON report includes baseline pass rate, paired gain in percentage points, the
+number of changed verdicts, baseline-pass retention, a candidate Wilson 95% interval,
+and an exact two-sided McNemar p-value (null when no verdict changed). Group evidence
+includes paired gain per group. P-values that are below floating-point range may
+serialize as zero; the significance gate compares exact rational probabilities.
+Intervals and significance assume suitable independent, representative cases;
+passing automated phrase checks is not proof of actual model quality.
+
+Optional gates: `--min-comparison-cases`, `--min-baseline-pass-percent`,
+`--min-pass-gain-pp`, `--min-retention-percent`, `--min-discordant-cases`,
+`--significant-gain-alpha`, and `--min-group-gain-pp`. All apply to the selected
+scope; group gain applies to each group in scope. A retention gate requires at
+least one passing baseline case. Significance requires positive gain as well
+as meeting the p-value cutoff. Avoid treating repeated trials on one fixture
+or post-hoc selected groups as independent evidence.
+
+Market references: [MLflow paired evaluation](https://www.mlflow.org/articles/pairwise-llm-evaluation/)
+and [MLflow metric-threshold documentation](https://www.mlflow.org/docs/latest/api_reference/python_api/mlflow.models.html).

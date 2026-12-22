@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from polar_eval import evaluate, read_rows
+from polar_paired import paired_evidence, paired_blockers
 from polar_summary import read_groups, summarize
 
 
@@ -35,6 +36,14 @@ def main(argv=None):
                         help="Require this many failing baseline cases to pass in the candidate")
     parser.add_argument("--fail-on-stable-fail", action="store_true",
                         help="Block if cases still fail in both baseline and candidate")
+    parser.add_argument("--min-comparison-cases", type=int, help="Minimum matched cases in selected scope")
+    parser.add_argument("--min-baseline-pass-percent", type=float, help="Reject a weak comparison baseline")
+    parser.add_argument("--min-pass-gain-pp", type=float, help="Minimum candidate minus baseline pass percentage points")
+    parser.add_argument("--min-retention-percent", type=float, help="Minimum fraction of baseline passes retained")
+    parser.add_argument("--min-discordant-cases", type=int, help="Require a minimum number of changed verdicts")
+    parser.add_argument("--significant-gain-alpha", type=float,
+                        help="Require positive gain and exact paired p-value at or below this level")
+    parser.add_argument("--min-group-gain-pp", type=float, help="Each named group must meet this pass-rate delta")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.max_regressions < 0 or not 0 <= args.min_pass_percent <= 100:
@@ -47,7 +56,20 @@ def main(argv=None):
         parser.error("--min-group-cases must be a positive integer")
     if args.max_group_regressions is not None and args.max_group_regressions < 0:
         parser.error("--max-group-regressions cannot be negative")
-    group_gate = (args.require_group_mapping or args.min_group_pass_percent is not None
+    for field in ('min_comparison_cases', 'min_discordant_cases'):
+        value = getattr(args, field)
+        if value is not None and not 1 <= value <= 10000:
+            parser.error(f"--{field.replace('_', '-')} must be between 1 and 10000")
+    for field, lower, upper in (('min_baseline_pass_percent', 0, 100),
+                                ('min_pass_gain_pp', -100, 100),
+                                ('min_retention_percent', 0, 100),
+                                ('min_group_gain_pp', -100, 100)):
+        value = getattr(args, field)
+        if value is not None and not lower <= value <= upper:
+            parser.error(f"--{field.replace('_', '-')} must be between {lower} and {upper}")
+    if args.significant_gain_alpha is not None and not 0 < args.significant_gain_alpha < 1:
+        parser.error("--significant-gain-alpha must be strictly between 0 and 1")
+    group_gate = (args.min_group_gain_pp is not None or args.require_group_mapping or args.min_group_pass_percent is not None
                   or args.min_group_cases is not None or args.max_group_regressions is not None)
     if group_gate and not args.groups and not args.demo:
         parser.error("group release gates require --groups or --demo")
@@ -90,7 +112,8 @@ def main(argv=None):
     except (OSError, ValueError, RecursionError) as error:
         parser.error(str(error))
     passed = 100 * scores["candidate_passed"] / summary["total"]
-    blockers = []
+    paired = paired_evidence(summary["transitions"])
+    blockers = paired_blockers(args, paired, summary["transitions"])
     if summary["transitions"]["regression"] > args.max_regressions:
         blockers.append("regression budget exceeded")
     if passed < args.min_pass_percent:
@@ -114,6 +137,10 @@ def main(argv=None):
         baseline_rate = 100 * (counts["stable_pass"] + counts["regression"]) / size
         group_evidence[group] = {"cases": size, "baseline_pass_percent": round(baseline_rate, 4),
                                  "candidate_pass_percent": round(rate, 4), "regressions": counts["regression"]}
+        gain = 100 * (counts["improvement"] - counts["regression"]) / size
+        group_evidence[group]["pass_gain_pp"] = round(gain, 4)
+        if args.min_group_gain_pp is not None and gain < args.min_group_gain_pp:
+            blockers.append(f"group {group!r}: pass-rate gain below minimum")
         group_pass_percent[group] = round(rate, 4)
         if args.min_group_pass_percent is not None and rate < args.min_group_pass_percent:
             blockers.append(f"group {group!r}: candidate pass percentage below minimum")
@@ -122,6 +149,7 @@ def main(argv=None):
         if args.max_group_regressions is not None and counts["regression"] > args.max_group_regressions:
             blockers.append(f"group {group!r}: regression budget exceeded")
     report = {"passed": not blockers, "blockers": blockers, "summary": summary,
+              "paired_evidence": paired,
               "group_pass_percent": group_pass_percent, "group_evidence": group_evidence,
               "critical_evidence": {"cases": len(critical), "failed": len(critical_failures)},
               "selected_groups": sorted(set(args.only_group)),
@@ -131,7 +159,11 @@ def main(argv=None):
                                  "require_group_mapping": args.require_group_mapping,
                                  "min_group_cases": args.min_group_cases, "max_group_regressions": args.max_group_regressions,
                                  "min_group_pass_percent": args.min_group_pass_percent,
-                                 "min_pass_percent": args.min_pass_percent, "max_regressions": args.max_regressions},
+                                 "min_pass_percent": args.min_pass_percent, "max_regressions": args.max_regressions,
+                                 **{name: getattr(args, name) for name in (
+                                     "min_comparison_cases", "min_baseline_pass_percent", "min_pass_gain_pp",
+                                     "min_retention_percent", "min_discordant_cases", "significant_gain_alpha",
+                                     "min_group_gain_pp")}},
               "candidate_pass_percent": round(passed, 4), "method": "local phrase checks, not a model-quality benchmark"}
     if args.case_report:
         rows = []
@@ -157,6 +189,11 @@ def main(argv=None):
     else:
         print("POLAR ORCA / EVALUATION WORKBENCH")
         print(f"{'PASSED' if report['passed'] else 'BLOCKED'}: {passed:.1f}% candidate cases passed")
+        print(f"Baseline {paired['baseline_pass_percent']:.1f}% · "
+              f"paired change {paired['pass_gain_pp']:+.1f} pp · {paired['discordant_cases']} changed verdicts")
+        if paired["exact_two_sided_p"] is not None:
+            p_display = f"{paired['exact_two_sided_p']:.4g}" if paired["exact_two_sided_p"] else "< 5e-324"
+            print(f"Exact paired p-value: {p_display}")
         if group_gate:
             for group, evidence in group_evidence.items():
                 print(f"{group}: {evidence['baseline_pass_percent']:.1f}% → "
