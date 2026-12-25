@@ -1,5 +1,6 @@
 """Compare two sets of saved Polar Orca answers against a local evaluation manifest."""
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -28,12 +29,14 @@ def invalid_constant(value):
     raise ValueError(f"non-JSON numeric constant: {value}")
 
 
-def read_rows(path):
+def read_rows(path, *, digest=None):
     rows = {}
     with path.open("rb") as stream:
         for number, line in enumerate(iter(lambda: stream.readline(MAX_ROW_BYTES + 1), b""), 1):
             if number > MAX_ROWS or len(line) > MAX_ROW_BYTES:
                 raise ValueError(f"{path.name}:{number}: input limit exceeded")
+            if digest is not None:
+                digest.update(line)
             if not line.strip():
                 continue
             try:
@@ -50,6 +53,12 @@ def read_rows(path):
     if not rows:
         raise ValueError(f"{path.name}: no cases")
     return rows
+
+
+def read_rows_with_fingerprint(path):
+    digest = hashlib.sha256()
+    rows = read_rows(path, digest=digest)
+    return rows, digest.hexdigest()
 
 
 def evaluate(cases, baseline, candidate):

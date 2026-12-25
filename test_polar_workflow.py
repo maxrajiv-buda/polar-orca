@@ -93,7 +93,7 @@ class Workflow(unittest.TestCase):
             ok = self.run_cli(*prefix)
             self.assertEqual(ok.returncode,0,ok.stderr)
             report = json.loads(ok.stdout)
-            self.assertEqual(report["group_evidence"]["review"], {"cases":1,"baseline_pass_percent":100,"candidate_pass_percent":0,"regressions":1})
+            self.assertEqual(report["group_evidence"]["review"], {"cases":1,"baseline_pass_percent":100,"candidate_pass_percent":0,"regressions":1,"pass_gain_pp":-100})
             for args, expected in [
                 (("--max-group-regressions","0"), "group 'review': regression budget exceeded"),
                 (("--min-group-cases","2"), "group 'review': only 1 cases, minimum is 2"),
