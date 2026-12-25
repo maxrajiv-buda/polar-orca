@@ -46,3 +46,55 @@ or post-hoc selected groups as independent evidence.
 
 Market references: [MLflow paired evaluation](https://www.mlflow.org/articles/pairwise-llm-evaluation/)
 and [MLflow metric-threshold documentation](https://www.mlflow.org/docs/latest/api_reference/python_api/mlflow.models.html).
+
+## Reproduce evidence and detect drift
+
+Output is report schema version 2. The `input_evidence` section distinguishes
+the synthetic demo from supplied saved answers, identifies full and selected
+case counts (including omitted groups), and records SHA-256 over the exact bytes
+accepted by the JSONL/group readers. Paths and answers are not included in this
+section. The exact McNemar probability is also available as a fraction, even when
+the display float underflows. The synthetic demo is not benchmark evidence.
+
+Before generating candidate answers, independently record the SHA-256 fingerprints
+of the reviewed manifest, baseline and group file. Store them outside the working
+evaluation inputs. An example command on systems with `sha256sum`:
+
+```sh
+sha256sum manifest.jsonl baseline.jsonl groups.json
+```
+
+Create a private JSON file (replace placeholders with the independently retained
+lowercase 64-character digests; use JSON null for groups when no group file is
+supplied). Candidate hash can optionally be added after collection.
+
+```json
+{"manifest": "<manifest SHA-256>", "baseline": "<baseline SHA-256>", "groups": "<group SHA-256>"}
+```
+
+```sh
+python polar_workflow.py manifest.jsonl baseline.jsonl candidate.jsonl --groups groups.json --expected-inputs trusted-inputs.json --max-regressions 0 --json > report.json
+python polar_workflow.py manifest.jsonl baseline.jsonl candidate.jsonl --groups groups.json --expected-inputs trusted-inputs.json --max-regressions 0 --json --verify-report report.json
+```
+
+Replay re-reads and scores the same files with the **same policy and detail
+flags**, compares the entire JSON report (including provenance), and returns the
+original release decision if equal. Changed answers, formatting, case mappings,
+scope, policy, or report values do not reproduce even when pass rates coincide.
+A changed or malformed input lock or non-reproducing report returns exit 2;
+a faithfully reproduced blocked evaluation still returns 1. JSON object key
+order and whitespace in the saved report itself are not significant.
+
+The independent input lock and replay are evidence-integrity checks, not
+cryptographic signatures, independent validation, or proof that inputs were
+captured before the candidate existed. Do not present scoped checks as full-set
+results. Sample IDs and group labels may identify private material; use synthetic
+or approved samples and retain reports privately. No benchmark claims are made.
+
+```sh
+python -m unittest discover -p 'test_polar*.py' -v
+python -m unittest discover -s tests -v
+```
+
+These dependency-free tests and the offline CI run do not load model weights,
+train anything, use a GPU, or call any AI service.

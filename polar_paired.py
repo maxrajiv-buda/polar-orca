@@ -36,6 +36,7 @@ def paired_evidence(transitions):
             "pass_gain_pp": 100 * (gains - losses) / total,
             "discordant_cases": gains + losses,
             "exact_two_sided_p": float(probability) if probability is not None else None,
+            "exact_two_sided_p_fraction": str(probability) if probability is not None else None,
             "candidate_wilson95_percent": wilson95(kept + gains, total),
             "retention_percent": 100 * kept / before if before else None}
 
@@ -55,6 +56,6 @@ def paired_blockers(policy, evidence, transitions):
             blockers.append(label)
     if policy.significant_gain_alpha is not None:
         p = exact_p(transitions["improvement"], transitions["regression"])
-        if evidence["pass_gain_pp"] <= 0 or p is None or p > policy.significant_gain_alpha:
+        if evidence["pass_gain_pp"] <= 0 or p is None or p > Fraction(str(policy.significant_gain_alpha)):
             blockers.append("no supported statistically significant positive paired gain")
     return blockers

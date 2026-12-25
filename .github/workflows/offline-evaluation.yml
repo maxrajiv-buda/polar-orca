@@ -1,0 +1,37 @@
+name: Offline evaluation integrity
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Offline evaluator, reports and replay
+        run: python -m unittest discover -p 'test_polar*.py' -v
+      - name: Inference CLI interface (fake runtime; no model weights)
+        run: python -m unittest discover -s tests -v
+      - name: Reproduce a demo report and enforce a blocking gate
+        shell: bash
+        run: |
+          python polar_workflow.py --demo --json > "${RUNNER_TEMP}/polar-demo.json"
+          python polar_workflow.py --demo --json --verify-report "${RUNNER_TEMP}/polar-demo.json"
+          set +e
+          python polar_workflow.py --demo --min-comparison-cases 2 --json
+          status=$?
+          set -e
+          test "$status" = 1

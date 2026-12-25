@@ -4,9 +4,10 @@ import json
 import sys
 from pathlib import Path
 
-from polar_eval import evaluate, read_rows
+from polar_eval import evaluate, read_rows_with_fingerprint
 from polar_paired import paired_evidence, paired_blockers
-from polar_summary import read_groups, summarize
+from polar_summary import read_groups_with_fingerprint, summarize
+from polar_provenance import INPUT_ROLES, validate_expected_inputs, verify_report
 
 
 def main(argv=None):
@@ -44,6 +45,10 @@ def main(argv=None):
     parser.add_argument("--significant-gain-alpha", type=float,
                         help="Require positive gain and exact paired p-value at or below this level")
     parser.add_argument("--min-group-gain-pp", type=float, help="Each named group must meet this pass-rate delta")
+    parser.add_argument("--expected-inputs", type=Path,
+                        help="Trusted JSON fingerprints for manifest, baseline and groups, optionally candidate")
+    parser.add_argument("--verify-report", type=Path,
+                        help="Require exact reproduction of an existing complete JSON workflow report")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.max_regressions < 0 or not 0 <= args.min_pass_percent <= 100:
@@ -79,19 +84,30 @@ def main(argv=None):
         parser.error("--max-case-rows must be between 1 and 1000")
     if args.only_group and not args.groups and not args.demo:
         parser.error("--only-group requires --groups or --demo")
-    if args.demo and (args.files or args.groups):
-        parser.error("--demo does not accept external inputs")
+    if args.demo and (args.files or args.groups or args.expected_inputs):
+        parser.error("--demo does not accept external inputs or a trusted input lock")
     if not args.demo and len(args.files) != 3:
         parser.error("use --demo or supply manifest, baseline and candidate JSONL files")
     try:
+        fingerprints = dict.fromkeys(INPUT_ROLES)
+        pinned = []
         if args.demo:
             case = {"sample": {"required": ["customer feedback"], "critical": True}}
             baseline = {"sample": {"answer": "Ask for feedback."}}
             candidate = {"sample": {"answer": "Collect customer feedback."}}
             groups = {"sample": "product"}
         else:
-            case, baseline, candidate = (read_rows(path) for path in args.files)
-            groups = read_groups(args.groups) if args.groups else {}
+            inputs = [read_rows_with_fingerprint(path) for path in args.files]
+            case, baseline, candidate = (rows for rows, _ in inputs)
+            for role, (_, digest) in zip(INPUT_ROLES[:3], inputs):
+                fingerprints[role] = digest
+            if args.groups:
+                groups, fingerprints["groups"] = read_groups_with_fingerprint(args.groups)
+            else:
+                groups = {}
+            if args.expected_inputs:
+                pinned = validate_expected_inputs(args.expected_inputs, fingerprints)
+        full_cases = len(case)
         if args.require_group_mapping:
             unmapped = sorted(set(case) - set(groups))
             if unmapped:
@@ -148,12 +164,18 @@ def main(argv=None):
             blockers.append(f"group {group!r}: only {size} cases, minimum is {args.min_group_cases}")
         if args.max_group_regressions is not None and counts["regression"] > args.max_group_regressions:
             blockers.append(f"group {group!r}: regression budget exceeded")
-    report = {"passed": not blockers, "blockers": blockers, "summary": summary,
+    report = {"report_version": 2, "passed": not blockers, "blockers": blockers, "summary": summary,
+              "input_evidence": {"kind": "synthetic_demo" if args.demo else "saved_answers",
+                                 "sha256": fingerprints, "pinned_input_roles": pinned,
+                                 "full_cases": full_cases, "selected_cases": summary["total"],
+                                 "excluded_cases": full_cases - summary["total"],
+                                 "scope": "selected_groups" if args.only_group else "full"},
               "paired_evidence": paired,
               "group_pass_percent": group_pass_percent, "group_evidence": group_evidence,
               "critical_evidence": {"cases": len(critical), "failed": len(critical_failures)},
               "selected_groups": sorted(set(args.only_group)),
-              "applied_policy": {"require_critical_pass": args.require_critical_pass,
+              "applied_policy": {"case_report": args.case_report, "max_case_rows": args.max_case_rows,
+                                 "require_critical_pass": args.require_critical_pass,
                                  "fail_on_stable_fail": args.fail_on_stable_fail,
                                  "min_improvements": args.min_improvements,
                                  "require_group_mapping": args.require_group_mapping,
@@ -184,10 +206,20 @@ def main(argv=None):
         report["case_report"] = {"mode": args.case_report, "matched": len(rows),
                                  "omitted": max(0, len(rows) - args.max_case_rows),
                                  "rows": rows[:args.max_case_rows]}
+    if args.verify_report:
+        try:
+            verify_report(args.verify_report, report)
+        except (OSError, ValueError, TypeError, RecursionError) as error:
+            parser.error(str(error))
     if args.json:
-        print(json.dumps(report, sort_keys=True))
+        print(json.dumps(report, sort_keys=True, allow_nan=False))
     else:
         print("POLAR ORCA / EVALUATION WORKBENCH")
+        print("Synthetic demo, not evaluation evidence." if args.demo else
+              f"Saved-answer evidence: {summary['total']}/{full_cases} cases in this decision; "
+              f"{len(pinned)} input fingerprints matched an external lock.")
+        if args.verify_report:
+            print("Saved report reproduced exactly.")
         print(f"{'PASSED' if report['passed'] else 'BLOCKED'}: {passed:.1f}% candidate cases passed")
         print(f"Baseline {paired['baseline_pass_percent']:.1f}% · "
               f"paired change {paired['pass_gain_pp']:+.1f} pp · {paired['discordant_cases']} changed verdicts")

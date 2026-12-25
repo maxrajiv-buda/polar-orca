@@ -1,5 +1,6 @@
 """Summarize Polar Orca evaluator results without invoking a model."""
 import argparse
+import hashlib
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -10,11 +11,13 @@ MAX_GROUP_BYTES = 65_536
 MAX_REPORT_BYTES = 16 * 1024 * 1024
 
 
-def read_json_bounded(path, limit):
+def read_json_bounded(path, limit, *, digest=None):
     with path.open("rb") as stream:
         raw = stream.read(limit + 1)
     if len(raw) > limit:
         raise ValueError(f"{path.name}: JSON input exceeds {limit} bytes")
+    if digest is not None:
+        digest.update(raw)
     try:
         return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
                           parse_constant=invalid_constant)
@@ -22,14 +25,20 @@ def read_json_bounded(path, limit):
         raise ValueError(f"{path.name}: invalid JSON ({error})") from None
 
 
-def read_groups(path):
-    groups = read_json_bounded(path, MAX_GROUP_BYTES)
+def read_groups(path, *, digest=None):
+    groups = read_json_bounded(path, MAX_GROUP_BYTES, digest=digest)
     if not isinstance(groups, dict) or any(
         not isinstance(value, str) or not value.strip() or not value.isprintable()
         for value in groups.values()
     ):
         raise ValueError(f"{path.name}: groups must map case IDs to nonblank printable names")
     return groups
+
+
+def read_groups_with_fingerprint(path):
+    digest = hashlib.sha256()
+    groups = read_groups(path, digest=digest)
+    return groups, digest.hexdigest()
 
 
 def summarize(report, groups):
