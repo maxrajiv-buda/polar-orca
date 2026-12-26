@@ -118,3 +118,37 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("Collect customer feedback", result.stdout)
         self.assertEqual(self.run_cli("--demo","--only-group","unknown").returncode, 2)
         self.assertEqual(self.run_cli("--demo","--max-case-rows","0").returncode, 2)
+
+    def test_release_evidence_requires_full_locked_inputs_and_declared_floors(self):
+        import hashlib
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, baseline, candidate, groups, lock = [root / n for n in ("manifest", "baseline", "candidate", "groups", "lock")]
+            manifest.write_text('{"id":"a","required":["feedback"],"critical":true}\\n{"id":"b","required":["feedback"]}\\n'.replace('\\n', '\n'))
+            baseline.write_text('{"id":"a","answer":"No"}\\n{"id":"b","answer":"feedback"}\\n'.replace('\\n', '\n'))
+            candidate.write_text('{"id":"a","answer":"feedback"}\\n{"id":"b","answer":"feedback"}\\n'.replace('\\n', '\n'))
+            groups.write_text('{"a":"product","b":"product"}')
+            pins = {role: hashlib.sha256(path.read_bytes()).hexdigest()
+                    for role, path in zip(("manifest", "baseline", "candidate", "groups"), (manifest, baseline, candidate, groups))}
+            lock.write_text(json.dumps(pins))
+            prefix = (*map(str, (manifest, baseline, candidate)), "--groups", str(groups),
+                      "--expected-inputs", str(lock), "--release-evidence", "--json",
+                      "--min-comparison-cases", "2", "--min-group-cases", "2",
+                      "--min-pass-percent", "100", "--min-group-pass-percent", "100")
+            result = self.run_cli(*prefix)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertFalse(report["release_evidence"]["model_quality_certified"])
+            self.assertTrue(report["applied_policy"]["require_critical_pass"])
+            self.assertEqual(self.run_cli(*prefix, "--only-group", "product").returncode, 2)
+            lock.write_text(json.dumps({k: v for k, v in pins.items() if k != "candidate"}))
+            self.assertEqual(self.run_cli(*prefix).returncode, 2)
+            lock.write_text(json.dumps(pins))
+            candidate.write_text('{"id":"a","answer":"No"}\\n{"id":"b","answer":"feedback"}\\n'.replace('\\n', '\n'))
+            pins["candidate"] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            lock.write_text(json.dumps(pins))
+            failed = self.run_cli(*prefix)
+            self.assertEqual(failed.returncode, 1, failed.stderr)
+            self.assertIn("critical cases failed", failed.stdout)
+            self.assertEqual(self.run_cli("--demo", "--release-evidence").returncode, 2)
