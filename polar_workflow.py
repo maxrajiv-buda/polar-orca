@@ -13,6 +13,7 @@ from polar_provenance import INPUT_ROLES, validate_expected_inputs, verify_repor
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*", type=Path, metavar="JSONL")
+    parser.add_argument("--release-evidence", action="store_true", help="Require a full pinned external comparison with declared quality floors")
     parser.add_argument("--demo", action="store_true", help="Compare built-in synthetic answers")
     parser.add_argument("--groups", type=Path, help="Optional JSON map of case IDs to groups")
     parser.add_argument("--max-regressions", type=int, default=0)
@@ -51,6 +52,17 @@ def main(argv=None):
                         help="Require exact reproduction of an existing complete JSON workflow report")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if args.release_evidence:
+        if args.demo or args.only_group or not args.groups or not args.expected_inputs:
+            parser.error("--release-evidence requires full saved answers, group mapping and independent input lock")
+        if (args.min_comparison_cases is None or args.min_comparison_cases < 2 or
+                args.min_group_cases is None or args.min_group_cases < 2 or
+                args.min_group_pass_percent is None or not 0 < args.min_group_pass_percent <= 100 or
+                not 0 < args.min_pass_percent <= 100 or args.max_regressions != 0 or
+                args.max_group_regressions not in (None, 0)):
+            parser.error("--release-evidence requires declared positive pass floors, minimum sizes of at least two and zero regressions")
+        args.require_group_mapping = args.require_critical_pass = True
+        args.max_group_regressions = 0
     if args.max_regressions < 0 or not 0 <= args.min_pass_percent <= 100:
         parser.error("thresholds must be nonnegative and pass percentage at most 100")
     if args.min_group_pass_percent is not None:
@@ -107,6 +119,8 @@ def main(argv=None):
                 groups = {}
             if args.expected_inputs:
                 pinned = validate_expected_inputs(args.expected_inputs, fingerprints)
+            if args.release_evidence and set(pinned) != set(INPUT_ROLES):
+                raise ValueError("release evidence requires all four input fingerprints, including candidate")
         full_cases = len(case)
         if args.require_group_mapping:
             unmapped = sorted(set(case) - set(groups))
@@ -187,6 +201,10 @@ def main(argv=None):
                                      "min_retention_percent", "min_discordant_cases", "significant_gain_alpha",
                                      "min_group_gain_pp")}},
               "candidate_pass_percent": round(passed, 4), "method": "local phrase checks, not a model-quality benchmark"}
+    if args.release_evidence:
+        report["release_evidence"] = {"scope": "full pinned saved answers", "model_quality_certified": False,
+                                      "qualitative_review_required": True}
+        report["applied_policy"]["release_evidence"] = True
     if args.case_report:
         rows = []
         for row in scores["cases"]:
