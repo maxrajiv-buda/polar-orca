@@ -98,3 +98,10 @@ python -m unittest discover -s tests -v
 
 These dependency-free tests and the offline CI run do not load model weights,
 train anything, use a GPU, or call any AI service.
+
+## Pinned full release evidence
+Use a separately retained reviewer lock with SHA-256 of manifest, baseline, candidate and group-map bytes. Declare sample and pass floors before examining the result:
+```sh
+python polar_workflow.py manifest.jsonl baseline.jsonl candidate.jsonl --groups groups.json --expected-inputs reviewed-lock.json --release-evidence --min-comparison-cases 50 --min-group-cases 10 --min-pass-percent 90 --min-group-pass-percent 80 --json
+```
+The example floors are illustrative, not universal. Release evidence disallows demos and selected-group reports, requires all four fingerprints, complete group mapping, at least one passing critical case with no failed critical cases, and zero global/group regressions. It reports only bounded phrase-check evidence, not a model-quality certification; qualitative human review of representative examples remains mandatory. Preserve the report and its separate input lock. Reproduce it with the identical command and `--verify-report`.
